@@ -89,11 +89,12 @@ class Store:
         folder = self.directory / 'snapshots'
         make_dir(folder)
         target = folder / f'{self.date(timestamp)}.sqlite3'
+        if target.exists():
+            return
         staged = folder / f'.snapshot-{new_key()}.sqlite3'
         try:
             backup_db.export_database(self, staged)
-            # Publish only a fully validated export. Replacing the same-day file keeps
-            # the daily snapshot fresh while a failed export leaves its previous copy.
+            # Maintenance runs frequently; publish one validated snapshot per day.
             staged.replace(target)
             snapshots = sorted(folder.glob('????-??-??.sqlite3'), reverse=True)
             for old in snapshots[SNAPSHOT_RETENTION:]:

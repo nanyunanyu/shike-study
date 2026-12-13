@@ -117,20 +117,13 @@ def test_snapshot_uses_validated_export_and_prunes_only_after_success(tmp_path, 
     assert target in snapshots
     assert backup_db.verify_database(target)['counts']['users'] == 1
 
-    # A second snapshot on the same day must capture later writes, and an export
-    # failure must preserve that day's last known good database.
+    # Frequent maintenance must reuse the valid daily snapshot.
     digest_before = target.read_bytes()
     with store.transaction(write=True) as db:
         db.execute("INSERT INTO metadata VALUES ('snapshot-test','updated')")
     monkeypatch.setattr(backup_db, 'export_database', fail_export)
-    with pytest.raises(OSError, match='simulated'):
-        store.snapshot(timestamp)
-    assert target.read_bytes() == digest_before
-
-    monkeypatch.setattr(backup_db, 'export_database', real_export)
     store.snapshot(timestamp)
-    with sqlite3.connect(target) as db:
-        assert db.execute("SELECT value FROM metadata WHERE key='snapshot-test'").fetchone()[0] == 'updated'
+    assert target.read_bytes() == digest_before
 
 
 def test_cli_snapshot_and_verify_and_integrity_failure(tmp_path, monkeypatch, capsys):
