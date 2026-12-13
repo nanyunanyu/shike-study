@@ -68,10 +68,15 @@ def authenticate_session(
 def login(ctx: AppContext, payload: Login, old_cookie: str | None) -> tuple[str, dict]:
     error: DomainError | None = None
     result: tuple[str, dict] | None = None
+    with ctx.store.transaction(read=True) as db:
+        candidate = users_repo.get_by_username(db, payload.username)
+    # Argon2 is deliberately expensive. Only acquire the writer after verification.
+    valid = verify_password(candidate['password'] if candidate and candidate['active'] else ctx.dummy_hash, payload.password)
     with ctx.store.transaction(write=True) as db:
         user = users_repo.get_by_username(db, payload.username)
         timestamp = ctx.now()
-        valid = verify_password(user['password'] if user and user['active'] else ctx.dummy_hash, payload.password)
+        if user and (not candidate or any(user[k] != candidate[k] for k in ('id', 'password', 'active'))):
+            raise UnauthorizedError('账号已更新，请重新登录')
         if user and user['active'] and user['lock_until'] > timestamp:
             error = RateLimitError('登录失败次数过多，请稍后再试', retry_after=user['lock_until'] - timestamp)
         elif not user or not user['active'] or not valid:

@@ -8,23 +8,27 @@ def list_by_day(db: sqlite3.Connection, uid: int, day: str):
     ).fetchall()
 
 
-def list_up_to(db: sqlite3.Connection, uid: int, today: str):
+def category_sessions(db: sqlite3.Connection, uid: int, start: str, end: str):
     return db.execute(
-        'SELECT * FROM focus WHERE user_id=? AND date<=? ORDER BY date,ended_at',
-        (uid, today),
-    ).fetchall()
+        'SELECT date,seconds,task FROM focus WHERE user_id=? AND date BETWEEN ? AND ? ORDER BY date,ended_at',
+        (uid, start, end),
+    )
 
 
 def list_all(db: sqlite3.Connection, uid: int):
     return db.execute('SELECT * FROM focus WHERE user_id=? ORDER BY started_at,id', (uid,)).fetchall()
 
 
-def sum_by_date_up_to(db: sqlite3.Connection, uid: int, today: str) -> dict[str, int]:
-    return dict(
-        db.execute(
-            'SELECT date, sum(seconds) FROM focus WHERE user_id=? AND date<=? GROUP BY date',
-            (uid, today),
-        )
+def sum_for_day(db: sqlite3.Connection, uid: int, day: str) -> int:
+    return db.execute(
+        'SELECT coalesce(sum(seconds),0) FROM focus WHERE user_id=? AND date=?', (uid, day)
+    ).fetchone()[0]
+
+
+def daily_totals(db: sqlite3.Connection, uid: int, today: str):
+    return db.execute(
+        'SELECT date,sum(seconds),count(*) FROM focus WHERE user_id=? AND date<=? GROUP BY date',
+        (uid, today),
     )
 
 

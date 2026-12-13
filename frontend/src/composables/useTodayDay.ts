@@ -10,10 +10,9 @@ import {
   updateAdhocTaskApi,
   updateTaskTimesApi,
 } from '@/api/days'
-import { fetchPlan } from '@/api/plan'
-import { fetchStatistics } from '@/api/stats'
 import { useReviewDraft } from '@/composables/useReviewDraft'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { refreshSummary, todaySummary } from '@/stores/learning'
 import { learningRevision, preferences, sessionEpoch, today, todayFocusSeconds } from '@/stores/session'
 import { notify } from '@/stores/ui'
 import type { AdhocTaskPayload, Category, Day, DayTask, Milestone, Times } from '@/types'
@@ -37,7 +36,15 @@ export function useTodayDay() {
   const currentStreak = ref(0)
 
   let serial = 0
-  let metaSerial = 0
+
+  function applySummary() {
+    const value = todaySummary.value
+    if (!value || value.today !== today.value) return
+    categories.value = value.categories
+    pinnedMilestones.value = value.pinned_milestones
+    currentStreak.value = value.streak
+    todayFocusSeconds.value = value.focus_seconds
+  }
 
   const total = computed(() => day.value?.tasks.length ?? 0)
   const complete = computed(() => day.value?.tasks.filter(t => t.done).length ?? 0)
@@ -55,17 +62,18 @@ export function useTodayDay() {
   }
 
   async function loadMeta() {
-    const sequence = ++metaSerial
+    const epoch = sessionEpoch.value
     try {
-      const [planData, statsData] = await Promise.all([fetchPlan(), fetchStatistics()])
-      if (sequence !== metaSerial) return
-      categories.value = planData.categories
-      pinnedMilestones.value = statsData.pinned_milestones ?? []
-      currentStreak.value = statsData.streak
+      await refreshSummary()
+      const summary = todaySummary.value
+      if (!summary || epoch !== sessionEpoch.value || summary.today !== today.value) return
+      applySummary()
     } catch {
       /* non-blocking */
     }
   }
+
+  watch(todaySummary, applySummary, { immediate: true })
 
   async function load(reset = false) {
     const sequence = ++serial

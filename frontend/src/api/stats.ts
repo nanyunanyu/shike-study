@@ -5,6 +5,7 @@ import type {
   Mood,
   ReviewTimelinePage,
   Statistics,
+  TodaySummary,
 } from '@/types'
 import { api } from './client'
 
@@ -18,6 +19,8 @@ export function fetchStatistics(range?: StatisticsRangeQuery) {
   const params = new URLSearchParams({ start: range.start, end: range.end })
   return api<Statistics>(`/statistics?${params}`)
 }
+
+export const fetchTodaySummary = (signal?: AbortSignal) => api<TodaySummary>('/today/summary', 'GET', undefined, signal)
 
 export interface ReviewsQuery {
   mood?: Mood | ''

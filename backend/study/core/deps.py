@@ -46,12 +46,6 @@ def get_mutate_ctx(request: Request):
         yield AuthContext(db=db, user=_authenticate(db, request, ctx), ctx=ctx)
 
 
-def get_delivery_ctx(request: Request):
-    ctx = get_app_context(request)
-    with ctx.store.transaction(write=True) as db:
-        yield AuthContext(db=db, user=_authenticate(db, request, ctx), ctx=ctx)
-
-
 def get_admin_view_ctx(request: Request):
     ctx = get_app_context(request)
     with ctx.store.transaction(read=True) as db:
@@ -79,7 +73,6 @@ def get_auth_write_ctx(request: Request):
 AppCtx = Annotated[AppContext, Depends(get_app_context)]
 ViewCtx = Annotated[AuthContext, Depends(get_view_ctx, scope='function')]
 MutateCtx = Annotated[AuthContext, Depends(get_mutate_ctx, scope='function')]
-DeliveryCtx = Annotated[AuthContext, Depends(get_delivery_ctx, scope='function')]
 AdminViewCtx = Annotated[AuthContext, Depends(get_admin_view_ctx, scope='function')]
 AdminMutateCtx = Annotated[AuthContext, Depends(get_admin_mutate_ctx, scope='function')]
 AuthReadCtx = Annotated[AuthContext, Depends(get_auth_read_ctx, scope='function')]

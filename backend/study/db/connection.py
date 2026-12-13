@@ -1,12 +1,17 @@
+import logging
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ..core.config import SNAPSHOT_RETENTION
 from ..core.security import new_key
+from . import backup as backup_db
+from .repositories import metrics
+
+log = logging.getLogger(__name__)
 
 
 def make_dir(path, mode=0o700) -> None:
@@ -41,6 +46,8 @@ class Store:
                 for statement in migration.read_text(encoding='utf-8').split(';'):
                     if statement.strip():
                         db.execute(statement)
+                if migration.name == '007_daily_metrics.sql':
+                    metrics.rebuild(db)
                 version += 1
                 db.execute(f'PRAGMA user_version = {version}')
             settings = db.execute("SELECT value FROM metadata WHERE key='timezone'").fetchone()
@@ -82,16 +89,21 @@ class Store:
         folder = self.directory / 'snapshots'
         make_dir(folder)
         target = folder / f'{self.date(timestamp)}.sqlite3'
-        if target.exists():
-            return
-        temp = folder / f'.{new_key()}.tmp'
+        staged = folder / f'.snapshot-{new_key()}.sqlite3'
         try:
-            temp.touch(mode=0o600, exist_ok=False)
-            with self.transaction() as source, closing(sqlite3.connect(temp)) as destination:
-                source.backup(destination)
-                destination.execute('PRAGMA journal_mode = DELETE')
-            temp.replace(target)
+            backup_db.export_database(self, staged)
+            # Publish only a fully validated export. Replacing the same-day file keeps
+            # the daily snapshot fresh while a failed export leaves its previous copy.
+            staged.replace(target)
+            snapshots = sorted(folder.glob('????-??-??.sqlite3'), reverse=True)
+            for old in snapshots[SNAPSHOT_RETENTION:]:
+                try:
+                    old.unlink()
+                except OSError:
+                    log.exception('Cannot remove expired database snapshot: %s', old.name)
+            log.info('Database snapshot ready: %s', target.name)
+        except Exception:
+            log.exception('Database snapshot failed: %s', target.name)
+            raise
         finally:
-            temp.unlink(missing_ok=True)
-        for old in sorted(folder.glob('????-??-??.sqlite3'), reverse=True)[SNAPSHOT_RETENTION:]:
-            old.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)

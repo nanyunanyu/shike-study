@@ -52,10 +52,13 @@ def break_state(state: dict, now: int) -> dict:
     )
 
 
+def needs_settlement(state: dict | None, now: int) -> bool:
+    return bool(state and state['running_since'] is not None and state['duration'] is not None
+                and elapsed(state, now) >= state['duration'])
+
+
 def settle(db, uid: int, state: dict | None, now: int) -> dict | None:
-    while state and state['running_since'] is not None and state['duration'] is not None:
-        if elapsed(state, now) < state['duration']:
-            break
+    while needs_settlement(state, now):
         end = state['running_since'] + state['duration'] - state['elapsed']
         if state['stage'] == 'break':
             return save_timer(db, uid, None)

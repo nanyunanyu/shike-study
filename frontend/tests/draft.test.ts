@@ -3,8 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { fetchDay, saveDayReviewApi } from '@/api/days'
+import { fetchTodaySummary } from '@/api/stats'
 import { DEFAULT_PREFERENCES } from '@/constants/theme'
-import { clearSession, setSession, today } from '@/stores/session'
+import { bumpLearningRevision, clearSession, setSession, today } from '@/stores/session'
+import { refreshSummary, todaySummary } from '@/stores/learning'
 import type { Day } from '@/types'
 import Today from '@/views/Today.vue'
 
@@ -15,7 +17,7 @@ vi.hoisted(() => {
 })
 vi.mock('@/api/days', () => ({ fetchDay: vi.fn(), saveDayReviewApi: vi.fn() }))
 vi.mock('@/api/plan', () => ({ fetchPlan: async () => ({ categories: [] }) }))
-vi.mock('@/api/stats', () => ({ fetchStatistics: async () => ({ streak: 0 }) }))
+vi.mock('@/api/stats', () => ({ fetchStatistics: async () => ({ streak: 0 }), fetchTodaySummary: vi.fn() }))
 
 const date = '2026-12-13'
 const yesterday = '2026-12-12'
@@ -37,6 +39,16 @@ function day(value: string): Day {
       effective: [''], priorities: [''], issues: [], other: '', adjustment: '',
       mood: null, focus_score: null, reflection: 'server',
     },
+  }
+}
+
+function summary(value = date, focusSeconds = 123) {
+  return {
+    today: value,
+    focus_seconds: focusSeconds,
+    streak: 4,
+    categories: [{ id: 'math', name: '数学', archived: false, builtin: true }],
+    pinned_milestones: [],
   }
 }
 
@@ -75,6 +87,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   login()
   vi.mocked(fetchDay).mockImplementation(async value => day(value))
+  vi.mocked(fetchTodaySummary).mockImplementation(async () => summary())
   vi.mocked(saveDayReviewApi).mockImplementation(async (value, review) => ({ ...day(value), review }))
 })
 afterEach(() => {
@@ -214,4 +227,69 @@ it('expires 30-day-old drafts and ignores malformed data', async () => {
   expect(localStorage.getItem(key)).toBeNull()
   expect(page.text()).not.toContain('查看草稿')
   expect(reflection().element.readOnly).toBe(false)
-})\n
+})
+
+it('loads one shared summary for Today and only fetches the day when the date changes', async () => {
+  await showToday()
+  expect(fetchTodaySummary).toHaveBeenCalledOnce()
+  expect(todaySummary.value).toMatchObject({ today: date, focus_seconds: 123, streak: 4 })
+  expect(fetchDay).toHaveBeenCalledTimes(1)
+
+  await picker().setValue(yesterday)
+  await flushPromises()
+
+  expect(fetchTodaySummary).toHaveBeenCalledOnce()
+  expect(fetchDay).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(fetchDay).mock.calls[1]?.[0]).toBe(yesterday)
+})
+
+it('coalesces summary refreshes and invalidates on learning revisions', async () => {
+  login()
+  vi.mocked(fetchTodaySummary).mockResolvedValue(summary())
+  const initial = refreshSummary()
+  const sameCycle = refreshSummary()
+  expect(fetchTodaySummary).toHaveBeenCalledOnce()
+  await Promise.all([initial, sameCycle])
+  await refreshSummary()
+  expect(fetchTodaySummary).toHaveBeenCalledOnce()
+
+  bumpLearningRevision()
+  await refreshSummary()
+  expect(fetchTodaySummary).toHaveBeenCalledTimes(2)
+})
+
+it('discards an older account summary response after an account switch', async () => {
+  let resolveAlice!: (value: ReturnType<typeof summary>) => void
+  let resolveBob!: (value: ReturnType<typeof summary>) => void
+  vi.mocked(fetchTodaySummary)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveAlice = resolve }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveBob = resolve }))
+
+  login(1, 'alice')
+  const aliceRequest = refreshSummary()
+  clearSession()
+  login(2, 'bob')
+  const bobRequest = refreshSummary()
+  resolveBob(summary(date, 900))
+  await bobRequest
+  resolveAlice(summary(date, 100))
+  await aliceRequest
+
+  expect(todaySummary.value?.focus_seconds).toBe(900)
+})
+
+it('refreshes summary for a new session and a changed server date', async () => {
+  login(1, 'alice')
+  await refreshSummary()
+  expect(fetchTodaySummary).toHaveBeenCalledTimes(1)
+
+  login(2, 'bob')
+  vi.mocked(fetchTodaySummary).mockResolvedValue(summary(date, 456))
+  await refreshSummary()
+  expect(fetchTodaySummary).toHaveBeenCalledTimes(2)
+
+  today.value = '2026-12-14'
+  vi.mocked(fetchTodaySummary).mockResolvedValue(summary('2026-12-14', 789))
+  await refreshSummary()
+  expect(todaySummary.value).toMatchObject({ today: '2026-12-14', focus_seconds: 789 })
+})

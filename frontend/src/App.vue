@@ -21,8 +21,17 @@ import StudioToast from '@/components/layout/StudioToast.vue'
 import MessageCenter from '@/components/messages/MessageCenter.vue'
 import FloatingClock from '@/components/timer/FloatingClock.vue'
 import PageSkeleton from '@/components/ui/PageSkeleton.vue'
-import { session, setSession } from '@/stores/session'
-import { floatingClockOpen, focusCompletion, resetFocusObservation, syncTimer, tickClock } from '@/stores/timer'
+import { refreshSummary } from '@/stores/learning'
+import { learningRevision, session, setSession, today } from '@/stores/session'
+import {
+  floatingClockOpen,
+  focusCompletion,
+  resetFocusObservation,
+  syncTimer,
+  tickClock,
+  timerSyncRetryDelay,
+  timer as timerState,
+} from '@/stores/timer'
 import { notify, toast } from '@/stores/ui'
 import { playCompletionChime } from '@/utils/soundscape'
 
@@ -51,7 +60,10 @@ const navItems = computed<NavItem[]>(() => [
 ])
 
 let clockInterval = 0
-let syncInterval = 0
+let timerPoll = 0
+let messagePoll = 0
+let timerFailures = 0
+let messageFailures = 0
 let completionToast = -1
 
 watch(focusCompletion, id => {
@@ -84,9 +96,17 @@ watch([session, () => route.meta.requiresAdmin], () => {
 watch(
   () => [session.value?.csrf, session.value?.user.must_change],
   () => {
-    void syncTimer()
+    timerFailures = 0
+    messageFailures = 0
+    syncForeground()
   },
 )
+
+function refreshLearning() {
+  if (session.value && !session.value.user.must_change) void refreshSummary()
+}
+
+watch([() => session.value?.csrf, () => session.value?.user.must_change, today, learningRevision], refreshLearning)
 
 async function bootstrap() {
   checking.value = true
@@ -105,9 +125,55 @@ async function bootstrap() {
   }
 }
 
+function scheduleTimerPoll(delay: number) {
+  window.clearTimeout(timerPoll)
+  if (!document.hidden && session.value && !session.value.user.must_change) {
+    timerPoll = window.setTimeout(pollTimer, delay)
+  }
+}
+
+function scheduleMessagePoll(delay: number) {
+  window.clearTimeout(messagePoll)
+  if (!document.hidden && session.value && !session.value.user.must_change) {
+    messagePoll = window.setTimeout(pollMessages, delay)
+  }
+}
+
+async function pollTimer() {
+  if (document.hidden || !session.value || session.value.user.must_change) return
+  const csrf = session.value.csrf
+  const outcome = await syncTimer()
+  if (document.hidden || session.value?.csrf !== csrf) return
+  if (outcome === 'failed') timerFailures++
+  else if (outcome === 'ok') timerFailures = 0
+  const normalDelay = timerState.value?.stage === 'focus' && timerState.value.running_since !== null ? 12_000 : 60_000
+  const failureDelay = Math.min(120_000, 12_000 * 2 ** Math.min(timerFailures - 1, 4))
+  scheduleTimerPoll(Math.max(timerSyncRetryDelay(), timerFailures ? failureDelay : normalDelay))
+}
+
+async function pollMessages() {
+  if (document.hidden || !session.value || session.value.user.must_change) return
+  const csrf = session.value.csrf
+  if (!messages.value) {
+    scheduleMessagePoll(30_000)
+    return
+  }
+  const synced = await messages.value.sync()
+  if (document.hidden || session.value?.csrf !== csrf) return
+  if (synced === false) messageFailures++
+  else messageFailures = 0
+  const delay = messageFailures
+    ? Math.min(120_000, 30_000 * 2 ** Math.min(messageFailures - 1, 2))
+    : 30_000
+  scheduleMessagePoll(delay)
+}
+
 function syncForeground() {
-  if (!document.hidden) void syncTimer()
-  void messages.value?.sync()
+  if (document.hidden) return
+  window.clearTimeout(timerPoll)
+  window.clearTimeout(messagePoll)
+  void pollTimer()
+  void pollMessages()
 }
 
 function onForeground() {
@@ -119,6 +185,8 @@ function onForeground() {
 
 function onVisibility() {
   if (document.hidden) {
+    window.clearTimeout(timerPoll)
+    window.clearTimeout(messagePoll)
     resetFocusObservation()
     void messages.value?.sync()
   } else {
@@ -127,16 +195,16 @@ function onVisibility() {
 }
 
 onMounted(() => {
-  void bootstrap()
+  void bootstrap().finally(syncForeground)
   clockInterval = window.setInterval(tickClock, 250)
-  syncInterval = window.setInterval(syncForeground, 12000)
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('focus', onForeground)
 })
 
 onUnmounted(() => {
   window.clearInterval(clockInterval)
-  window.clearInterval(syncInterval)
+  window.clearTimeout(timerPoll)
+  window.clearTimeout(messagePoll)
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('focus', onForeground)
 })

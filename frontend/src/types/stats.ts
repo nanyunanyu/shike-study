@@ -1,5 +1,5 @@
 import type { Palette } from './common'
-import type { Review } from './study'
+import type { Category, Review } from './study'
 
 export interface CalendarDay {
   date: string
@@ -70,6 +70,14 @@ export interface Statistics {
   achievements: Achievement[]
   pinned_milestones: Milestone[]
   custom_range?: CustomRangeReport | null
+}
+
+export interface TodaySummary {
+  today: string
+  focus_seconds: number
+  streak: number
+  categories: Category[]
+  pinned_milestones: Milestone[]
 }
 
 export interface ReviewTimelineItem {

@@ -15,7 +15,10 @@ export const floatingClockOpen = ref(false)
 
 let lastServerTime = 0
 let syncedAt = 0
-let reading = false
+let readingGeneration: number | null = null
+const queuedReads = new Set<number>()
+let syncFailures = 0
+let syncRetryAt = 0
 let timerWriteVersion = 0
 let pendingStart: { signature: string; id: string } | null = null
 let observedFocus: { id: string; end: number } | null = null
@@ -34,6 +37,10 @@ watch(
     timer.value = null
     timerReady.value = false
     timerBusy.value = false
+    readingGeneration = null
+    queuedReads.clear()
+    syncFailures = 0
+    syncRetryAt = 0
     pendingStart = null
     focusCompletion.value = null
     draftTask.value = null
@@ -137,18 +144,40 @@ export const timerStatus = computed(() => {
   return item.running_since === null ? '已暂停' : '深度专注中'
 })
 
-export async function syncTimer() {
-  if (!session.value || session.value.user.must_change || reading || timerBusy.value) return
-  reading = true
+export type TimerSyncOutcome = 'ok' | 'failed' | 'skipped'
+
+export function timerSyncRetryDelay() {
+  return Math.max(0, syncRetryAt - Date.now())
+}
+
+export async function syncTimer(forceAfterCurrent = false): Promise<TimerSyncOutcome> {
+  if (!session.value || session.value.user.must_change || timerBusy.value) return 'skipped'
   const generation = sessionEpoch.value
+  if (readingGeneration === generation) {
+    if (forceAfterCurrent) queuedReads.add(generation)
+    return 'skipped'
+  }
+  if (forceAfterCurrent) syncRetryAt = 0
+  if (Date.now() < syncRetryAt) return 'skipped'
+  readingGeneration = generation
   const version = timerWriteVersion
   try {
     const result = await fetchTimerApi()
     if (sessionEpoch.value === generation && version === timerWriteVersion && !timerBusy.value) updateTimer(result)
+    if (sessionEpoch.value === generation) {
+      syncFailures = 0
+      syncRetryAt = 0
+    }
+    return sessionEpoch.value === generation ? 'ok' : 'skipped'
   } catch {
-    /* retry on next poll */
+    if (sessionEpoch.value === generation) {
+      syncFailures++
+      syncRetryAt = Date.now() + Math.min(120_000, 12_000 * 2 ** Math.min(syncFailures - 1, 4))
+    }
+    return 'failed'
   } finally {
-    reading = false
+    if (readingGeneration === generation) readingGeneration = null
+    if (queuedReads.delete(generation) && sessionEpoch.value === generation) void syncTimer(true)
   }
 }
 
@@ -178,7 +207,7 @@ async function runTimerMutation<T extends TimerResponse>(request: () => Promise<
   } finally {
     if (sessionEpoch.value === generation) {
       timerBusy.value = false
-      void syncTimer()
+      void syncTimer(true)
     }
   }
 }

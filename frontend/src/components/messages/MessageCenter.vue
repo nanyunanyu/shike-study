@@ -39,21 +39,22 @@ let readVersion = 0
 let listVersion = 0
 let autoHide = 0
 
-async function sync() {
+async function sync(): Promise<boolean> {
   hidden.value = document.hidden
-  if (hidden.value || syncing || disposed) return
+  if (hidden.value || syncing || disposed) return true
   syncing = true
   const version = readVersion
   try {
     const status = await fetchMessageStatusApi()
-    if (disposed || version !== readVersion) return
+    if (disposed || version !== readVersion) return true
     unread.value = status.unread
     if (status.pending && !blocked.value && !pendingPreview.value) {
       const preview = await claimMessagePreviewApi()
       if (!disposed && version === readVersion) pendingPreview.value = preview
     }
+    return true
   } catch {
-    /* retry later */
+    return false
   } finally {
     syncing = false
     if (version !== readVersion && !disposed) void sync()
