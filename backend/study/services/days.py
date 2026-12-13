@@ -5,6 +5,7 @@ from ..core.exceptions import ConflictError, NotFoundError, ValidationDomainErro
 from ..core.security import new_key
 from ..db.codec import encode, normalize_review, normalize_task, unpack_focus
 from ..db.repositories import days as days_repo, focus as focus_repo, plans as plans_repo
+from ..schemas.common import MAX_TASKS
 from ..schemas.days import AdhocTaskInput, Review, Times
 
 
@@ -102,7 +103,7 @@ def add_adhoc_task(db, user, day: date, payload: AdhocTaskInput, current: str) -
         raise ValidationDomainError('请选择未归档的分类')
     ensure_day(db, uid, day_str)
     tasks = [normalize_task(item) for item in json.loads(days_repo.get(db, uid, day_str)['tasks'])]
-    if len(tasks) >= 200:
+    if len(tasks) >= MAX_TASKS:
         raise ValidationDomainError('当日任务数量已达上限')
     new_item = dict(
         id=f'adhoc-{new_key()[:12]}',

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from .auth import Preferences
-from .common import Key, Mode, Model, Name, unique_rows
+from .common import MAX_TASKS, Key, Mode, Model, Name, unique_rows
 from .days import DayTask, Review, TaskSnapshot
 from .milestones import Milestone
 from .plan import Category
@@ -21,14 +21,14 @@ class BackupPlan(Model):
     id: Key
     date: date
     created_at: int = Field(ge=0, le=253402300799)
-    tasks: list[TaskSnapshot] = Field(max_length=200)
+    tasks: list[TaskSnapshot] = Field(max_length=MAX_TASKS)
 
     _unique = field_validator('tasks')(unique_rows)
 
 
 class BackupDay(Model):
     date: date
-    tasks: list[DayTask] = Field(max_length=200)
+    tasks: list[DayTask]  # Old exports can include additional ad hoc tasks.
     review: Review
     checked_at: int | None = Field(default=None, ge=0, le=253402300799)
 
@@ -55,9 +55,9 @@ class Backup(Model):
     version: Literal[1, 2]
     preferences: Preferences
     categories: list[Category] = Field(max_length=100)
-    plans: list[BackupPlan] = Field(min_length=1, max_length=10000)
-    days: list[BackupDay] = Field(max_length=10000)
-    focus: list[BackupFocus] = Field(max_length=100000)
+    plans: list[BackupPlan] = Field(min_length=1)
+    days: list[BackupDay]
+    focus: list[BackupFocus]
     milestones: list[Milestone] = Field(default_factory=list, max_length=200)
 
     _unique = field_validator('categories', 'plans', 'focus', 'milestones')(unique_rows)

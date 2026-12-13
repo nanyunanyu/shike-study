@@ -169,9 +169,15 @@ def commit_backup(db, user, payload: ImportCommit, store, now: int, today: str, 
     counts = validate_backup(payload.backup, store, today)
     if not constant_time_equals(payload.token, _import_token(import_secret, user, payload.backup)):
         raise ConflictError('请重新预览要导入的备份')
-    if timer_service.current_state(db, user['id'], now):
+    apply_restore(db, user, payload.backup, store, today)
+    return dict(counts=counts, preferences=payload.backup.preferences)
+
+
+def apply_restore(db, user, backup: Backup, store, today: str, *, dry_run=False) -> None:
+    if timer_service.timer_row(db, user['id']):
         raise ConflictError('请先结束计时器及休息阶段')
+    if dry_run:
+        return
     name = f"{today}-account-{user['id']}-{new_key()}.json"
     store.write_private('rollback', name, encode(export_backup(db, user)).encode())
-    replace_backup(db, user['id'], payload.backup)
-    return dict(counts=counts, preferences=payload.backup.preferences)
+    replace_backup(db, user['id'], backup)

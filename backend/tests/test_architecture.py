@@ -101,7 +101,7 @@ def test_route_contract_matches_baseline():
 
 def test_services_layer_is_decoupled_from_fastapi_and_sql():
     for path in (STUDY_ROOT / 'services').glob('*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         imports = _imported_roots(tree)
         assert 'fastapi' not in imports, f'{path.name} 不应依赖 fastapi'
         assert 'starlette' not in imports, f'{path.name} 不应依赖 starlette'
@@ -110,13 +110,13 @@ def test_services_layer_is_decoupled_from_fastapi_and_sql():
 
 def test_routers_layer_has_no_raw_sql():
     for path in (STUDY_ROOT / 'routers').glob('*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         assert not _has_sql_execute_call(tree), f'{path.name} 不应直接执行 SQL'
 
 
 def test_db_layer_has_no_web_framework_imports():
     for path in (STUDY_ROOT / 'db').rglob('*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         imports = _imported_roots(tree)
         assert 'fastapi' not in imports, f'{path} 不应依赖 fastapi'
         assert 'starlette' not in imports, f'{path} 不应依赖 starlette'

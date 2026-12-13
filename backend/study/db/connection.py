@@ -38,7 +38,7 @@ class Store:
             if version > len(migrations):
                 raise RuntimeError('数据库版本比应用新')
             for migration in migrations[version:]:
-                for statement in migration.read_text().split(';'):
+                for statement in migration.read_text(encoding='utf-8').split(';'):
                     if statement.strip():
                         db.execute(statement)
                 version += 1

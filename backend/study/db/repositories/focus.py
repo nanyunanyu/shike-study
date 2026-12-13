@@ -50,11 +50,11 @@ def insert_ignore(
     seconds: int,
     mode: str,
     task_json: str | None,
-) -> None:
-    db.execute(
+) -> bool:
+    return db.execute(
         'INSERT OR IGNORE INTO focus VALUES (?,?,?,?,?,?,?,?)',
         (uid, focus_id, day, started_at, ended_at, seconds, mode, task_json),
-    )
+    ).rowcount == 1
 
 
 def insert_many(db: sqlite3.Connection, rows) -> None:

@@ -25,9 +25,9 @@ def elapsed(state: dict, now: int) -> int:
     return state['elapsed'] + (max(0, now - since) if since is not None else 0)
 
 
-def add_focus(db, uid: int, state: dict, now: int, seconds: int) -> None:
+def add_focus(db, uid: int, state: dict, now: int, seconds: int) -> bool:
     if seconds > 0:
-        focus_repo.insert_ignore(
+        return focus_repo.insert_ignore(
             db,
             uid,
             state['id'],
@@ -38,6 +38,7 @@ def add_focus(db, uid: int, state: dict, now: int, seconds: int) -> None:
             state['mode'],
             encode(state['task']) if state['task'] else None,
         )
+    return False
 
 
 def break_state(state: dict, now: int) -> dict:
@@ -124,27 +125,33 @@ def start(db, user, request: TimerStart, now: int, today: str) -> dict:
     )
 
 
-def act(db, uid: int, request: TimerAction, now: int) -> dict | None:
-    state = settle(db, uid, timer_row(db, uid), now)
-    if not state or state['id'] != request.id or state['revision'] != request.revision:
-        return state
+def act(db, uid: int, request: TimerAction, now: int) -> dict:
+    state = current_state(db, uid, now)
+
+    def rejected(reason):
+        return dict(timer=state, applied=False, recorded=False, reason=reason)
+
+    def applied(updated, recorded=False):
+        return dict(timer=save_timer(db, uid, updated), applied=True, recorded=recorded)
+
+    if not state:
+        return rejected('already_finished')
+    if state['id'] != request.id or state['revision'] != request.revision:
+        return rejected('version_conflict')
     action = request.action
     if state['stage'] == 'offer':
         if action == 'start_break':
-            return save_timer(db, uid, break_state(state, now))
+            return applied(break_state(state, now))
         if action in ('dismiss', 'finish'):
-            return save_timer(db, uid, None)
-        return state
+            return applied(None)
+        return rejected('invalid_action')
     if action == 'pause' and state['running_since'] is not None:
-        return save_timer(
-            db,
-            uid,
-            dict(state, running_since=None, elapsed=elapsed(state, now), revision=state['revision'] + 1),
-        )
+        return applied(dict(state, running_since=None, elapsed=elapsed(state, now), revision=state['revision'] + 1))
     if action == 'resume' and state['running_since'] is None:
-        return save_timer(db, uid, dict(state, running_since=now, revision=state['revision'] + 1))
+        return applied(dict(state, running_since=now, revision=state['revision'] + 1))
     if action == 'finish':
-        if state['stage'] == 'focus':
-            add_focus(db, uid, state, max(now, state['started_at']), elapsed(state, now))
-        return save_timer(db, uid, None)
-    return state
+        recorded = state['stage'] == 'focus' and add_focus(
+            db, uid, state, max(now, state['started_at']), elapsed(state, now)
+        )
+        return applied(None, recorded)
+    return rejected('invalid_action')

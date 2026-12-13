@@ -14,7 +14,7 @@ import { usePreferencesActions } from '@/composables/usePreferencesActions'
 import { bumpLearningRevision, clearSession, preferences, session, today, updatePreferences } from '@/stores/session'
 import { notify } from '@/stores/ui'
 import type { Appearance, BackupCounts, Palette, Preferences } from '@/types'
-import { downloadJson, readJsonFile } from '@/utils/file'
+import { downloadJson, MAX_BACKUP_BYTES, readJsonFile } from '@/utils/file'
 
 const router = useRouter()
 const { saving: savingPrefs, savePreferences } = usePreferencesActions()
@@ -45,8 +45,8 @@ async function download() {
   actionBusy.value = true
   try {
     const data = await exportBackupApi()
-    downloadJson(`shike-study-${today.value}.json`, data)
-    notify('学习数据已导出为 JSON')
+    const bytes = downloadJson(`shike-study-${today.value}.json`, data)
+    notify(bytes > MAX_BACKUP_BYTES ? '已导出，超过 15 MiB，请用服务器端 restore-backup 恢复' : '学习数据已导出为 JSON')
   } catch (e) {
     notify((e as Error).message, true)
   } finally {

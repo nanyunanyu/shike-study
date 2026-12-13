@@ -22,6 +22,12 @@ export interface TimerResponse {
   today: string
 }
 
+export interface TimerActionResult extends TimerResponse {
+  applied: boolean
+  recorded: boolean
+  reason?: 'version_conflict' | 'already_finished' | 'invalid_action'
+}
+
 export type TimerAction = 'pause' | 'resume' | 'finish' | 'start_break' | 'dismiss'
 
 export interface TimerStartPayload {

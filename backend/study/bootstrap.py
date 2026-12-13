@@ -28,16 +28,22 @@ def configured_user(prefix: str):
 
 def prepare(directory=None) -> Path:
     settings = Settings.from_env(directory)
-    admin = configured_user('STUDY_ADMIN')
-    member = configured_user('STUDY_MEMBER')
-    if admin and member and admin.username == member.username:
-        raise RuntimeError('初始管理员和学习账号必须使用不同的用户名')
     store = Store(settings.data_dir)
     store.initialize(settings.timezone)
     now = int(time.time())
     today = store.date(now).isoformat()
     with store.transaction(write=True) as db:
-        if admin and not users_repo.has_admin(db):
+        if db.execute("SELECT 1 FROM metadata WHERE key='bootstrap_completed'").fetchone():
+            return settings.data_dir
+        if not users_repo.has_admin(db):
+            admin = configured_user('STUDY_ADMIN')
+            member = configured_user('STUDY_MEMBER')
+            if admin and member and admin.username.lower() == member.username.lower():
+                raise RuntimeError('初始管理员和学习账号必须使用不同的用户名')
+            if admin is None:
+                if member:
+                    raise RuntimeError('请同时配置初始管理员')
+                return settings.data_dir
             create_user(
                 db,
                 username=admin.username,
@@ -47,16 +53,17 @@ def prepare(directory=None) -> Path:
                 today=today,
                 now=now,
             )
-        if member and not users_repo.get_by_username(db, member.username):
-            create_user(
-                db,
-                username=member.username,
-                password=member.password,
-                role='user',
-                must_change=True,
-                today=today,
-                now=now,
-            )
+            if member and not users_repo.get_by_username(db, member.username):
+                create_user(
+                    db,
+                    username=member.username,
+                    password=member.password,
+                    role='user',
+                    must_change=True,
+                    today=today,
+                    now=now,
+                )
+        db.execute("INSERT INTO metadata VALUES ('bootstrap_completed','true')")
     return settings.data_dir
 
 

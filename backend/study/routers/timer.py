@@ -27,5 +27,5 @@ def start_timer(payload: TimerStart, auth: MutateCtx):
 def act_timer(payload: TimerAction, auth: MutateCtx):
     timestamp = auth.ctx.now()
     today = auth.ctx.store.date(timestamp).isoformat()
-    state = timer_service.act(auth.db, auth.user['id'], payload, timestamp)
-    return timer_service.timer_response(state, timestamp, today)
+    result = timer_service.act(auth.db, auth.user['id'], payload, timestamp)
+    return dict(result, now=timestamp, today=today)

@@ -4,6 +4,7 @@ from ..core.exceptions import ConflictError, NotFoundError, ValidationDomainErro
 from ..core.security import new_key
 from ..db.codec import encode, unpack_plan
 from ..db.repositories import days as days_repo, plans as plans_repo, users as users_repo
+from ..schemas.common import MAX_TASKS
 from ..schemas.plan import CategoriesInput, PlanInput
 from .days import merge_day_tasks
 from .seed import BUILTINS, default_tasks
@@ -35,10 +36,16 @@ def save_plan(db, user, payload: PlanInput, timestamp: int, current: str) -> dic
         raise ValidationDomainError('请为每个任务选择未归档的分类')
     tasks = [dict(t.model_dump(), category_name=names[t.category]) for t in payload.tasks]
     if json.loads(old['tasks']) != tasks:
-        plans_repo.insert(db, uid, new_key(), current, timestamp, encode(tasks))
         row = days_repo.get(db, uid, current)
         if row:
-            days_repo.update_tasks(db, uid, current, encode(merge_day_tasks(tasks, json.loads(row['tasks']))))
+            previous = json.loads(row['tasks'])
+            if {t['id'] for t in previous if t.get('adhoc')} & {t['id'] for t in tasks}:
+                raise ValidationDomainError('计划与临时任务 ID 重复，请重新添加计划任务')
+            merged = merge_day_tasks(tasks, previous)
+            if len(merged) > max(MAX_TASKS, len(previous)):
+                raise ValidationDomainError(f'含临时任务共 {len(merged)} 项，超过每日 {MAX_TASKS} 项上限，请减少任务')
+            days_repo.update_tasks(db, uid, current, encode(merged))
+        plans_repo.insert(db, uid, new_key(), current, timestamp, encode(tasks))
     return get_plan(db, user, current)
 
 

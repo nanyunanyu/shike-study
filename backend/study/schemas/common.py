@@ -7,6 +7,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 HHMM = Annotated[str, StringConstraints(pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')]
 Text = Annotated[str, StringConstraints(max_length=2000)]
 Username = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$')]
+MAX_TASKS = 200
 MIN_PASSWORD_LENGTH = 6
 Password = Annotated[str, StringConstraints(min_length=MIN_PASSWORD_LENGTH, max_length=256)]
 Mode = Literal['pomodoro', 'stopwatch', 'countdown']

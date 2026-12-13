@@ -3,7 +3,7 @@ import { fetchDay } from '@/api/days'
 import { fetchTimerApi, postTimerActionApi, postTimerStartApi } from '@/api/timer'
 import { bumpLearningRevision, session, sessionEpoch, today } from '@/stores/session'
 import { notify } from '@/stores/ui'
-import type { FocusTask, Mode, Timer, TimerAction, TimerResponse } from '@/types'
+import type { FocusTask, Mode, Timer, TimerAction, TimerActionResult, TimerResponse } from '@/types'
 
 export const timer = shallowRef<Timer | null>(null)
 export const clock = ref(0)
@@ -162,7 +162,7 @@ export function tickClock() {
   }
 }
 
-async function runTimerMutation(request: () => Promise<TimerResponse>) {
+async function runTimerMutation<T extends TimerResponse>(request: () => Promise<T>) {
   if (timerBusy.value) return false
   timerWriteVersion++
   timerBusy.value = true
@@ -171,7 +171,7 @@ async function runTimerMutation(request: () => Promise<TimerResponse>) {
     const result = await request()
     if (sessionEpoch.value !== generation) return false
     updateTimer(result)
-    return true
+    return result
   } catch (error) {
     notify((error as Error).message, true)
     return false
@@ -213,15 +213,26 @@ export async function startTimer(mode: Mode, task: string | null, minutes?: numb
   }
 }
 
-export function actTimer(action: TimerAction) {
-  if (!timer.value) return Promise.resolve(false)
+export async function actTimer(action: TimerAction): Promise<TimerActionResult | false> {
+  if (!timer.value) return false
   const { id, revision } = timer.value
-  return runTimerMutation(() => postTimerActionApi({ id, revision, action }))
+  const result = await runTimerMutation(() => postTimerActionApi({ id, revision, action }))
+  if (result && !result.applied) {
+    const reasons = {
+      version_conflict: '计时状态已在其他设备更新',
+      already_finished: '计时已结束，已同步最新状态',
+      invalid_action: '当前计时状态不支持该操作',
+    }
+    notify(reasons[result.reason ?? 'version_conflict'])
+    return false
+  }
+  return result
 }
 
 export async function finishTimer() {
   const item = timer.value
-  if ((await actTimer('finish')) && item?.stage === 'focus' && focusCompletion.value !== item.id) {
+  const result = await actTimer('finish')
+  if (result && result.recorded && item?.stage === 'focus' && focusCompletion.value !== item.id) {
     notify('专注已记录')
   }
 }

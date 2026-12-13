@@ -1,11 +1,11 @@
 from pydantic import Field, field_validator
 
-from .common import Key, Model, Name, unique_rows
+from .common import MAX_TASKS, Key, Model, Name, unique_rows
 from .days import Task
 
 
 class PlanInput(Model):
-    tasks: list[Task] = Field(max_length=200)
+    tasks: list[Task] = Field(max_length=MAX_TASKS)
     base: Key
 
     _unique = field_validator('tasks')(unique_rows)
