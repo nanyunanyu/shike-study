@@ -12,9 +12,11 @@ import {
 } from '@/api/days'
 import { fetchPlan } from '@/api/plan'
 import { fetchStatistics } from '@/api/stats'
-import { learningRevision, preferences, today, todayFocusSeconds } from '@/stores/session'
+import { useReviewDraft } from '@/composables/useReviewDraft'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { learningRevision, preferences, sessionEpoch, today, todayFocusSeconds } from '@/stores/session'
 import { notify } from '@/stores/ui'
-import type { AdhocTaskPayload, Category, Day, DayTask, Milestone, Review, Times } from '@/types'
+import type { AdhocTaskPayload, Category, Day, DayTask, Milestone, Times } from '@/types'
 import { shiftDate } from '@/utils/date'
 
 export function useTodayDay() {
@@ -22,13 +24,20 @@ export function useTodayDay() {
   const day = ref<Day | null>(null)
   const error = ref('')
   const busy = ref(false)
-  const review = ref<Review | null>(null)
-  const reviewDirty = ref(false)
+  const draft = useReviewDraft(day)
+  const { review, dirty: reviewDirty } = draft
+  const pendingDate = ref('')
+  const { leaveOpen, resolveLeave } = useUnsavedGuard(reviewDirty, () => {
+    pendingDate.value = ''
+    draft.flush()
+  })
+  const confirmOpen = computed(() => leaveOpen.value || !!pendingDate.value)
   const categories = ref<Category[]>([])
   const pinnedMilestones = ref<Milestone[]>([])
   const currentStreak = ref(0)
 
   let serial = 0
+  let metaSerial = 0
 
   const total = computed(() => day.value?.tasks.length ?? 0)
   const complete = computed(() => day.value?.tasks.filter(t => t.done).length ?? 0)
@@ -42,15 +51,14 @@ export function useTodayDay() {
   function applyDay(value: Day, resetReview = false) {
     day.value = value
     if (value.date === today.value) todayFocusSeconds.value = value.focus_seconds
-    if (resetReview || !reviewDirty.value) {
-      review.value = structuredClone(value.review)
-      reviewDirty.value = false
-    }
+    if (resetReview || !reviewDirty.value) draft.reset(value.review)
   }
 
   async function loadMeta() {
+    const sequence = ++metaSerial
     try {
       const [planData, statsData] = await Promise.all([fetchPlan(), fetchStatistics()])
+      if (sequence !== metaSerial) return
       categories.value = planData.categories
       pinnedMilestones.value = statsData.pinned_milestones ?? []
       currentStreak.value = statsData.streak
@@ -60,32 +68,39 @@ export function useTodayDay() {
   }
 
   async function load(reset = false) {
-    if (!selected.value) return
     const sequence = ++serial
+    const epoch = sessionEpoch.value
     error.value = ''
     if (reset) {
       day.value = null
-      reviewDirty.value = false
+      draft.reset(null)
     }
+    if (!selected.value || !draft.account.value) return
     try {
       const result = await fetchDay(selected.value)
-      if (sequence === serial) applyDay(result, reset)
+      if (sequence === serial && epoch === sessionEpoch.value) applyDay(result, reset)
     } catch (e) {
-      if (sequence === serial) error.value = (e as Error).message
+      if (sequence === serial && epoch === sessionEpoch.value) error.value = (e as Error).message
     }
   }
 
   watch(
-    selected,
-    () => {
+    [selected, draft.account],
+    (values, oldValues) => {
+      const account = values[1]
+      const previousAccount = oldValues?.[1]
+      cancelLeave()
       void load(true)
-      void loadMeta()
+      if (account && account !== previousAccount) void loadMeta()
     },
-    { immediate: true },
+    { immediate: true, flush: 'sync' },
   )
 
   watch(today, (value, old) => {
-    if (selected.value === old || !selected.value) selected.value = value
+    if (selected.value === old || !selected.value) {
+      draft.flush()
+      selected.value = value
+    }
   })
 
   watch(learningRevision, () => {
@@ -96,17 +111,20 @@ export function useTodayDay() {
   })
 
   async function runDayMutation(action: (dateStr: string) => Promise<Day>, message?: string, resetReview = false) {
-    if (busy.value || !day.value?.editable) return false
+    if (busy.value || !day.value?.editable || day.value.date !== today.value) return false
     const dateStr = selected.value
+    const epoch = sessionEpoch.value
     const sequence = ++serial
     busy.value = true
     try {
       const result = await action(dateStr)
+      if (epoch !== sessionEpoch.value) return false
+      if (resetReview) draft.removeDraft(dateStr)
       if (selected.value === dateStr && sequence === serial) applyDay(result, resetReview)
       if (message) notify(message)
       return true
     } catch (e) {
-      notify((e as Error).message, true)
+      if (epoch === sessionEpoch.value) notify((e as Error).message, true)
       return false
     } finally {
       busy.value = false
@@ -153,13 +171,36 @@ export function useTodayDay() {
   }
 
   function saveReview() {
-    if (!review.value) return Promise.resolve(false)
+    if (!review.value || draft.recovery.value) return Promise.resolve(false)
+    draft.flush()
     const currentReview = review.value
     return runDayMutation(dateStr => saveDayReviewApi(dateStr, currentReview), '复盘已保存，已收录至复盘手账', true)
   }
 
   function moveDate(offset: number) {
-    selected.value = shiftDate(selected.value, offset)
+    selectDate(shiftDate(selected.value, offset))
+  }
+
+  function selectDate(value: string) {
+    if (!value || value === selected.value || value > today.value || confirmOpen.value) return
+    if (!reviewDirty.value) {
+      selected.value = value
+      return
+    }
+    draft.flush()
+    pendingDate.value = value
+  }
+
+  function cancelLeave() {
+    pendingDate.value = ''
+    resolveLeave(false)
+  }
+
+  async function confirmLeave(save: boolean) {
+    if (busy.value || !confirmOpen.value) return
+    if (save ? !(await saveReview()) : !draft.flush()) return
+    if (pendingDate.value) selected.value = pendingDate.value
+    else resolveLeave(true)
   }
 
   return {
@@ -169,6 +210,11 @@ export function useTodayDay() {
     busy,
     review,
     reviewDirty,
+    draft,
+    confirmOpen,
+    cancelLeave,
+    confirmLeave,
+    selectDate,
     categories,
     activeCategories,
     pinnedMilestones,

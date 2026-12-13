@@ -2,12 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { BookMarked, CalendarDays, ChevronLeft, ChevronRight, NotebookPen } from 'lucide-vue-next'
 import ReviewCard from '@/components/reviews/ReviewCard.vue'
+import ReviewDraftNotice from '@/components/reviews/ReviewDraftNotice.vue'
 import ShareCardModal from '@/components/share/ShareCardModal.vue'
 import AdhocTaskModal from '@/components/today/AdhocTaskModal.vue'
 import TimeOverrideModal from '@/components/today/TimeOverrideModal.vue'
 import TimelineBoard from '@/components/today/TimelineBoard.vue'
 import TodayFocusCard from '@/components/today/TodayFocusCard.vue'
 import TodayHero from '@/components/today/TodayHero.vue'
+import GlassModal from '@/components/ui/GlassModal.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSkeleton from '@/components/ui/PageSkeleton.vue'
 import { useMotionCue } from '@/composables/useMotionCue'
@@ -31,6 +33,11 @@ const {
   busy,
   review,
   reviewDirty,
+  draft,
+  confirmOpen,
+  cancelLeave,
+  confirmLeave,
+  selectDate,
   activeCategories,
   pinnedMilestones,
   currentStreak,
@@ -49,6 +56,15 @@ const {
   saveReview,
   moveDate,
 } = useTodayDay()
+
+const { drafts, recovery, storageError, pending } = draft
+
+function pickDate(event: Event) {
+  const input = event.target as HTMLInputElement
+  const date = input.value
+  input.value = selected.value
+  selectDate(date)
+}
 
 const timeOpen = ref(false)
 const timeTask = ref<DayTask | null>(null)
@@ -133,7 +149,7 @@ function focusTask(task: DayTask) {
 <template>
   <div class="page today-page">
     <PageHeader :eyebrow="greeting" title="今日学习" :subtitle="labelDate(selected)">
-      <button v-if="selected !== today" type="button" class="btn tinted sm pill" @click="selected = today">返回今天</button>
+      <button v-if="selected !== today" type="button" class="btn tinted sm pill" @click="selectDate(today)">返回今天</button>
       <div class="date-capsule glass-card">
         <button type="button" class="icon-btn sm" aria-label="前一天" @click="moveDate(-1)"><ChevronLeft :size="16" /></button>
         <label class="date-input-wrap">
@@ -144,7 +160,7 @@ function focusTask(task: DayTask) {
             :value="selected"
             :max="today"
             aria-label="选择学习日期"
-            @change="e => { const v = (e.target as HTMLInputElement).value; if (v && v <= today) selected = v; else (e.target as HTMLInputElement).value = selected }"
+            @change="pickDate"
           />
         </label>
         <button type="button" class="icon-btn sm" :disabled="selected >= today" aria-label="后一天" @click="moveDate(1)">
@@ -152,6 +168,18 @@ function focusTask(task: DayTask) {
         </button>
       </div>
     </PageHeader>
+
+    <ReviewDraftNotice
+      :key="draft.account.value"
+      :drafts="drafts"
+      :recovery="recovery"
+      :selected="selected"
+      :today="today"
+      :busy="busy"
+      @restore="draft.restore"
+      @remove="draft.removeDraft"
+    />
+    <p v-if="storageError" class="error-text" role="alert">{{ storageError }}</p>
 
     <p v-if="error" class="error-text" role="alert" style="margin-bottom: 16px">
       {{ error }} <button type="button" class="btn ghost sm" @click="load()">重试</button>
@@ -163,7 +191,7 @@ function focusTask(task: DayTask) {
       <CalendarDays :size="28" class="tertiary" />
       <h3>{{ labelDate(selected) }} 暂无学习记录</h3>
       <p class="muted">可以切换其他日期查看历史档案，或回到今天继续专注。</p>
-      <button type="button" class="btn primary" @click="selected = today">返回今天</button>
+      <button type="button" class="btn primary" @click="selectDate(today)">返回今天</button>
     </div>
 
     <template v-else-if="day">
@@ -208,19 +236,22 @@ function focusTask(task: DayTask) {
             :next-task="nextTask"
           />
 
-          <section class="aside-card glass-card" @input="reviewDirty = true" @change="reviewDirty = true">
+          <section class="aside-card glass-card">
             <header class="section-head">
               <div class="section-title"><NotebookPen :size="18" /><h2>每日复盘</h2></div>
               <RouterLink :to="{ name: 'reviews' }" class="btn ghost sm">
                 <BookMarked :size="14" />手账档案
               </RouterLink>
             </header>
+            <p v-if="recovery" class="muted">下方是已保存的复盘。请先在页面上方查看草稿，选择恢复或删除后再编辑。</p>
+            <small v-else-if="reviewDirty" class="muted" role="status">
+              {{ storageError || (pending ? '有未保存的修改' : '草稿已保存在此浏览器，尚未提交') }}
+            </small>
             <ReviewCard
               v-if="review"
               v-model="review"
-              :readonly="!day.editable"
+              :readonly="!day.editable || !!recovery"
               :busy="busy"
-              @update:model-value="reviewDirty = true"
               @save="saveReview"
             />
           </section>
@@ -228,6 +259,18 @@ function focusTask(task: DayTask) {
       </div>
     </template>
 
+    <GlassModal :model-value="confirmOpen" title="复盘尚未保存" :busy="busy"
+      @update:model-value="value => { if (!value) cancelLeave() }">
+      <div class="form-stack">
+        <p v-if="storageError" role="alert" class="error-text">{{ storageError }}</p>
+        <p v-else class="muted">草稿仅在此浏览器保留 30 天。保存复盘后，其他设备也能查看。</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn secondary" :disabled="busy" @click="cancelLeave">取消</button>
+          <button type="button" class="btn secondary" :disabled="busy" @click="confirmLeave(false)">保留草稿离开</button>
+          <button type="button" class="btn primary" :disabled="busy" @click="confirmLeave(true)">保存并离开</button>
+        </div>
+      </div>
+    </GlassModal>
     <TimeOverrideModal v-model="timeOpen" :task="timeTask" :busy="busy" @save="handleSaveTimes" />
     <AdhocTaskModal
       v-model="adhocOpen"

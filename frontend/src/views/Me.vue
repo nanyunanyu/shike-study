@@ -11,7 +11,7 @@ import TimerSettings from '@/components/timer/TimerSettings.vue'
 import GlassModal from '@/components/ui/GlassModal.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { usePreferencesActions } from '@/composables/usePreferencesActions'
-import { bumpLearningRevision, clearSession, preferences, session, today, updatePreferences } from '@/stores/session'
+import { clearSession, preferences, session, today, updatePreferences } from '@/stores/session'
 import { notify } from '@/stores/ui'
 import type { Appearance, BackupCounts, Palette, Preferences } from '@/types'
 import { downloadJson, MAX_BACKUP_BYTES, readJsonFile } from '@/utils/file'
@@ -82,7 +82,6 @@ async function restore() {
   try {
     const result = await commitBackupApi(value.token, value.backup)
     updatePreferences(result.preferences)
-    bumpLearningRevision()
     importOpen.value = false
     preview.value = null
     notify('账号学习数据已成功恢复')
