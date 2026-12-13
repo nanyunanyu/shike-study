@@ -179,9 +179,14 @@ function syncForeground() {
 function onForeground() {
   if (!document.hidden) {
     tickClock()
+    if (session.value && !session.value.user.must_change) void refreshSummary(true)
     syncForeground()
   }
 }
+
+watch(() => [timerState.value?.stage, timerState.value?.running_since !== null], () => {
+  scheduleTimerPoll(timerState.value?.running_since != null ? 12_000 : 60_000)
+})
 
 function onVisibility() {
   if (document.hidden) {

@@ -182,7 +182,7 @@ export async function syncTimer(forceAfterCurrent = false): Promise<TimerSyncOut
 }
 
 export function tickClock() {
-  if (!timerReady.value) return
+  if (!timerReady.value || document.hidden) return
   clock.value = lastServerTime + Math.floor((performance.now() - syncedAt) / 1000)
   const item = timer.value
   if (item?.running_since != null && item.duration != null && timerSeconds.value === 0 && performance.now() >= expiryAttempt) {

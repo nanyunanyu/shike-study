@@ -115,4 +115,4 @@ describe('timer synchronization and action results', () => {
     expect(timerApi.fetch).toHaveBeenCalledTimes(2)
     expect(timerState.value).toBeNull()
   })
-})\n
+})

@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --locked --all-groups
+        working-directory: backend
+      - run: uv run ruff check server.py study tests scripts
+        working-directory: backend
+      - run: uv run pytest -q
+        working-directory: backend
+
+  frontend:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run lint
+        working-directory: frontend
+      - run: npm run typecheck
+        working-directory: frontend
+      - run: npm test
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+
+  e2e:
+    name: Browser end-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --locked --all-groups
+        working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - name: Type-check Playwright harness
+        run: >-
+          npx tsc --noEmit --strict --skipLibCheck --target es2022
+          --module esnext --moduleResolution bundler playwright.config.ts e2e/*.ts
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm run test:e2e
+        working-directory: frontend
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  docker-smoke:
+    name: Isolated Docker Compose smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and start isolated empty-volume deployment
+        shell: bash
+        env:
+          STUDY_HOST_PORT: '28765'
+          STUDY_ALLOWED_HOSTS: smoke.test
+          STUDY_ALLOWED_ORIGINS: https://smoke.test
+          STUDY_TRUSTED_PROXIES: 127.0.0.1
+          STUDY_TIMEZONE: Asia/Shanghai
+          STUDY_ADMIN_USERNAME: ''
+          STUDY_ADMIN_PASSWORD: ''
+          STUDY_MEMBER_USERNAME: ''
+          STUDY_MEMBER_PASSWORD: ''
+        run: |
+          set -euo pipefail
+          project="shike-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          compose() {
+            docker compose -f compose.yaml --env-file .env.example -p "$project" "$@"
+          }
+          cleanup() {
+            if [[ $? -ne 0 ]]; then
+              compose ps -a || true
+              compose logs --no-color || true
+            fi
+            compose down --volumes --remove-orphans || true
+          }
+          trap cleanup EXIT
+          compose config --quiet
+          compose up -d --build --wait --wait-timeout 240
+          probe() {
+            curl --fail --silent --show-error --max-time 10 -H 'Host: smoke.test' \
+              "http://127.0.0.1:${STUDY_HOST_PORT}/api/$1"
+          }
+          probe health | jq -e '.status == "ok"'
+          probe status | jq -e '.initialized == false'

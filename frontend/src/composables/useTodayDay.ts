@@ -132,7 +132,13 @@ export function useTodayDay() {
       if (message) notify(message)
       return true
     } catch (e) {
-      if (epoch === sessionEpoch.value) notify((e as Error).message, true)
+      if (epoch === sessionEpoch.value) {
+        notify((e as Error).message, true)
+        // A timed-out write may have committed. Read the authoritative day while
+        // preserving any locally edited review.
+        void load()
+        void loadMeta()
+      }
       return false
     } finally {
       busy.value = false

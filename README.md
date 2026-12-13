@@ -9,7 +9,10 @@
 - **沉浸专注剧场 & 环境白噪音**：番茄钟 / 正计时 / 倒计时 + 快捷时长预设 + Web Audio API 实时合成细雨 / 深棕噪 / 林风 / 书咖环境音 + 全屏无干扰沉浸剧场 + 悬浮灵动时钟。
 - **目标倒计时里程碑 & 成就徽章**：考试/阶段倒计时卡片（可置顶至今日页）、每日专注目标进度环、10 枚动态学习成就徽章。
 - **复盘手账 & 打卡分享海报**：心情与 5 分专注度评分、独立「复盘手账」历史时间线检索、基于高清 Canvas 的一键学习打卡海报生成与下载。
+- **可靠草稿、计时同步与数据恢复**：复盘草稿按账号保存在当前浏览器，计时器支持多端冲突同步，备份导入兼容历史任务数据并提供服务器端大文件恢复。
 - **完整多账号、备份与后台**：Argon2id 密码哈希、CSRF 防护、每日 SQLite 快照、V1/V2 备份导入导出、超级管理员账号管理与批量定时站内消息。
+
+当前维护版本为 **v1.1.0**。生产部署和真实数据的升级、备份及回滚流程见 [Docker 部署](DEPLOY.md) 与 [数据恢复手册](RECOVERY.md)，版本变更见 [CHANGELOG](CHANGELOG.md)。
 
 ## 目录结构
 
@@ -18,17 +21,17 @@
 
 ## 快速启动
 
-需要 Node.js 20+、Python 3.11+ 和 `uv`：
+需要 Node.js 22.12+、Python 3.11+ 和 `uv`：
 
 ```sh
 # 1. 构建前端
 cd frontend
-npm install
+npm ci
 npm run build
 
 # 2. 启动后端
 cd ../backend
-uv sync
+uv sync --locked
 uv run python -m study.cli init-admin
 uv run python -m study.cli serve
 ```
@@ -41,3 +44,5 @@ uv run python -m study.cli serve
 cd backend
 uv run python -m study.cli seed-demo --port 8765
 ```
+
+本地测试命令、隔离数据要求及 v1.1 验收记录见 [TESTING.md](TESTING.md)。

@@ -32,14 +32,14 @@ export function resetLearning() {
   learningRevision.value = 0
 }
 
-export function refreshSummary(): Promise<void> {
+export function refreshSummary(force = false): Promise<void> {
   const day = today.value
   if (!day) return Promise.resolve()
   const generation = summaryGeneration
   const revision = learningRevision.value
   const key = `${generation}:${day}:${revision}`
-  if (summaryKey === key && todaySummary.value?.today === day) return Promise.resolve()
   if (pendingSummary && pendingSummaryKey === key) return pendingSummary
+  if (!force && summaryKey === key && todaySummary.value?.today === day) return Promise.resolve()
 
   pendingSummaryKey = key
   const controller = new AbortController()
