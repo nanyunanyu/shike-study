@@ -1,0 +1,33 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      STUDY_ENV: production
+      STUDY_DATA_DIR: /data
+      STUDY_ALLOWED_HOSTS: "${STUDY_ALLOWED_HOSTS:-study.yuyi.asia}"
+      STUDY_ALLOWED_ORIGINS: "${STUDY_ALLOWED_ORIGINS:-https://study.yuyi.asia}"
+      STUDY_TRUSTED_PROXIES: "${STUDY_TRUSTED_PROXIES:-127.0.0.1}"
+      STUDY_TIMEZONE: "${STUDY_TIMEZONE:-Asia/Shanghai}"
+      STUDY_ADMIN_USERNAME: "${STUDY_ADMIN_USERNAME:-}"
+      STUDY_ADMIN_PASSWORD: "${STUDY_ADMIN_PASSWORD:-}"
+      STUDY_MEMBER_USERNAME: "${STUDY_MEMBER_USERNAME:-}"
+      STUDY_MEMBER_PASSWORD: "${STUDY_MEMBER_PASSWORD:-}"
+    volumes:
+      - study-data:/data
+    ports:
+      - "127.0.0.1:${STUDY_HOST_PORT:-18765}:8000"
+    healthcheck:
+      test: ["CMD", "python", "server.py", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  study-data:

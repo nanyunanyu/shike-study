@@ -1,7 +1,8 @@
 import json
 
 from ..core.exceptions import ConflictError, ValidationDomainError
-from ..core.security import constant_time_equals, make_import_token, new_key
+from ..core.security import constant_time_equals, make_import_token
+from ..db.backup import save_rollback
 from ..db.codec import encode, normalize_preferences, normalize_review, normalize_task, unpack_focus, unpack_plan
 from ..db.repositories import (
     days as days_repo,
@@ -178,6 +179,5 @@ def apply_restore(db, user, backup: Backup, store, today: str, *, dry_run=False)
         raise ConflictError('请先结束计时器及休息阶段')
     if dry_run:
         return
-    name = f"{today}-account-{user['id']}-{new_key()}.json"
-    store.write_private('rollback', name, encode(export_backup(db, user)).encode())
+    save_rollback(store, user['id'], today, encode(export_backup(db, user)).encode())
     replace_backup(db, user['id'], backup)

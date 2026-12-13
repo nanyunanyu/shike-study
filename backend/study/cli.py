@@ -10,10 +10,11 @@ from pydantic import ValidationError
 
 from .core.config import Settings
 from .core.exceptions import DomainError, NotFoundError
+from .db.backup import export_database, verify_database
 from .db.connection import Store
 from .schemas.backup import Backup
 from .services.backup import apply_restore, validate_backup
-from .db.repositories import users as users_repo
+from .db.repositories import metrics, users as users_repo
 from .schemas.admin import NewUser
 from .schemas.common import MIN_PASSWORD_LENGTH
 from .services.demo import seed_demo_data
@@ -40,6 +41,12 @@ def restore_backup(store, username: str, path: Path, *, dry_run: bool):
 def main():
     parser = argparse.ArgumentParser(prog='python -m study.cli')
     subs = parser.add_subparsers(dest='command', required=True)
+    snapshot = subs.add_parser('snapshot-database', help='一致性导出完整数据库，不覆盖已有文件')
+    snapshot.add_argument('--output', type=Path, required=True)
+    verify = subs.add_parser('verify-database', help='只读校验数据库备份')
+    verify.add_argument('--file', type=Path, required=True)
+    subs.add_parser('check-metrics', help='检查每日摘要一致性')
+    subs.add_parser('rebuild-metrics', help='重建每日摘要')
     restore = subs.add_parser('restore-backup', help='维护窗口中恢复指定账号的备份')
     restore.add_argument('--username', required=True)
     restore.add_argument('--file', type=Path, required=True)
@@ -56,6 +63,27 @@ def main():
         uvicorn.run('study.main:app', host='127.0.0.1', port=args.port, proxy_headers=False)
         return
     settings = Settings.from_env()
+    if args.command in ('snapshot-database', 'verify-database'):
+        try:
+            result = (export_database(Store(settings.data_dir), args.output)
+                      if args.command == 'snapshot-database' else verify_database(args.file))
+            print(result)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            parser.exit(1, f'数据库备份校验失败：{error}\n')
+        return
+    if args.command in ('check-metrics', 'rebuild-metrics'):
+        store = Store(settings.data_dir)
+        if not store.path.is_file():
+            parser.exit(1, '未找到已有数据库\n')
+        rebuild = args.command == 'rebuild-metrics'
+        with store.transaction(read=not rebuild, write=rebuild) as db:
+            if rebuild:
+                metrics.rebuild(db)
+            mismatches = metrics.check(db)
+            if mismatches:
+                parser.exit(1, f'摘要不一致：{mismatches} 条\n')
+        print('每日摘要一致')
+        return
     if args.command == 'restore-backup':
         try:
             restore_backup(Store(settings.data_dir), args.username, args.file, dry_run=args.dry_run)
